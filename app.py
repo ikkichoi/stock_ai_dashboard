@@ -219,28 +219,29 @@ with tab2:
         existing_show_cols = [c for c in show_cols if c in filtered_df.columns]
         st.dataframe(filtered_df[existing_show_cols], use_container_width=True, hide_index=True)
 
-st.markdown("---")
-        st.subheader("💼 내 실제 계좌 리밸런싱 & 비중 자동 조정 시뮬레이터")
-        st.caption("현재 보유 수량과 평단가를 표에 직접 입력하면, AI 스코어·안전마진 기반 목표 비중 달성을 위한 매수/매도 주수를 계산합니다.")
+with tab3:
+    st.markdown("---")
+    st.subheader("💼 내 실제 계좌 리밸런싱 & 비중 자동 조정 시뮬레이터")
+    st.caption("현재 보유 수량과 평단가를 표에 직접 입력하면, AI 스코어·안전마진 기반 목표 비중 달성을 위한 매수/매도 주수를 계산합니다.")
 
-        available_tickers = sorted(df["ticker"].dropna().unique().tolist())
-        default_tickers = [t for t in ["GOOGL", "NFLX", "APP", "TMUS"] if t in available_tickers]
-        if not default_tickers and available_tickers:
-            default_tickers = available_tickers[:3]
+    available_tickers = sorted(df["ticker"].dropna().unique().tolist())
+    default_tickers = [t for t in ["GOOGL", "NFLX", "APP", "TMUS"] if t in available_tickers]
+    if not default_tickers and available_tickers:
+        default_tickers = available_tickers[:3]
 
-        selected_watchlist = st.multiselect(
+    selected_watchlist = st.multiselect(
             "보유 중이거나 편입할 종목 티커를 선택하세요:",
             options=available_tickers,
             default=default_tickers
         )
 
-        if selected_watchlist:
-            base_watch = df[df["ticker"].isin(selected_watchlist)][
+    if selected_watchlist:
+        base_watch = df[df["ticker"].isin(selected_watchlist)][
                 [c for c in ["ticker", "company", "close_price", "base_target", "upside_pct", "score"] if c in df.columns]
             ].copy()
 
             # 사용자 입력용 초기 테이블 구성 (기본값: 0주, 평단가는 현재가로 세팅)
-            input_df = pd.DataFrame({
+        input_df = pd.DataFrame({
                 "티커": base_watch["ticker"].values,
                 "종목명": base_watch["company"].values,
                 "현재가($)": base_watch["close_price"].astype(float).round(2).values,
@@ -248,7 +249,7 @@ st.markdown("---")
                 "내_평단가($)": base_watch["close_price"].astype(float).round(2).values,
             })
 
-            edited_df = st.data_editor(
+        edited_df = st.data_editor(
                 input_df,
                 column_config={
                     "티커": st.column_config.TextColumn(disabled=True),
@@ -261,7 +262,7 @@ st.markdown("---")
                 hide_index=True
             )
 
-            extra_cash = st.number_input(
+        extra_cash = st.number_input(
                 "추가 투입할 현금 (USD $, 기존 보유분만으로 비중 조절 시 0 입력):",
                 min_value=0,
                 max_value=10000000,
@@ -270,50 +271,50 @@ st.markdown("---")
             )
 
             # 데이터 병합 및 실전 리밸런싱 계산
-            reb_df = pd.merge(
+        reb_df = pd.merge(
                 edited_df,
                 base_watch[["ticker", "base_target", "upside_pct", "score"]],
                 left_on="티커",
                 right_on="ticker"
             )
 
-            reb_df["현재평가액($)"] = (reb_df["현재가($)"] * reb_df["보유수량(주)"]).round(2)
-            reb_df["현재수익률(%)"] = reb_df.apply(
+        reb_df["현재평가액($)"] = (reb_df["현재가($)"] * reb_df["보유수량(주)"]).round(2)
+        reb_df["현재수익률(%)"] = reb_df.apply(
                 lambda r: ((r["현재가($)"] - r["내_평단가($)"]) / r["내_평단가($)"] * 100) if r["내_평단가($)"] > 0 and r["보유수량(주)"] > 0 else 0.0,
                 axis=1
             ).round(2)
 
-            total_stock_value = reb_df["현재평가액($)"].sum()
-            total_portfolio_value = total_stock_value + extra_cash
+        total_stock_value = reb_df["현재평가액($)"].sum()
+        total_portfolio_value = total_stock_value + extra_cash
 
-            reb_df["현재비중(%)"] = (
+        reb_df["현재비중(%)"] = (
                 (reb_df["현재평가액($)"] / total_stock_value * 100).round(2) if total_stock_value > 0 else 0.0
             )
 
             # AI 스코어^2 * 안전마진(최소 1% 보정) 가중 목표 비중
-            reb_df["raw_weight"] = ((reb_df["score"] / 100.0) ** 2) * reb_df["upside_pct"].clip(lower=1.0)
-            reb_df["AI목표비중(%)"] = (reb_df["raw_weight"] / reb_df["raw_weight"].sum() * 100).round(2)
+        reb_df["raw_weight"] = ((reb_df["score"] / 100.0) ** 2) * reb_df["upside_pct"].clip(lower=1.0)
+        reb_df["AI목표비중(%)"] = (reb_df["raw_weight"] / reb_df["raw_weight"].sum() * 100).round(2)
 
-            reb_df["목표평가액($)"] = (total_portfolio_value * reb_df["AI목표비중(%)"] / 100).round(2)
-            reb_df["조정금액($)"] = (reb_df["목표평가액($)"] - reb_df["현재평가액($)"]).round(2)
-            reb_df["주문수량(주)"] = (reb_df["조정금액($)"] / reb_df["현재가($)"]).round(1)
+        reb_df["목표평가액($)"] = (total_portfolio_value * reb_df["AI목표비중(%)"] / 100).round(2)
+        reb_df["조정금액($)"] = (reb_df["목표평가액($)"] - reb_df["현재평가액($)"]).round(2)
+        reb_df["주문수량(주)"] = (reb_df["조정금액($)"] / reb_df["현재가($)"]).round(1)
 
             # 요약 메트릭 출력
-            total_cost = (reb_df["내_평단가($)"] * reb_df["보유수량(주)"]).sum()
-            current_pnl = total_stock_value - total_cost
-            weighted_upside = (reb_df["upside_pct"] * (reb_df["AI목표비중(%)"] / 100)).sum()
+        total_cost = (reb_df["내_평단가($)"] * reb_df["보유수량(주)"]).sum()
+        current_pnl = total_stock_value - total_cost
+        weighted_upside = (reb_df["upside_pct"] * (reb_df["AI목표비중(%)"] / 100)).sum()
 
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("기존 주식 평가액", f"${total_stock_value:,.2f}", delta=f"평가손익 ${current_pnl:+,.2f}")
-            c2.metric("리밸런싱 총 운용자산", f"${total_portfolio_value:,.2f}")
-            c3.metric("리밸런싱 후 기대수익률", f"+{weighted_upside:.2f}%")
-            c4.metric("목표가 도달 시 예상 수익", f"${(total_portfolio_value * weighted_upside / 100):,.2f}")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("기존 주식 평가액", f"${total_stock_value:,.2f}", delta=f"평가손익 ${current_pnl:+,.2f}")
+        c2.metric("리밸런싱 총 운용자산", f"${total_portfolio_value:,.2f}")
+        c3.metric("리밸런싱 후 기대수익률", f"+{weighted_upside:.2f}%")
+        c4.metric("목표가 도달 시 예상 수익", f"${(total_portfolio_value * weighted_upside / 100):,.2f}")
 
-            result_cols = [
+        result_cols = [
                 "티커", "현재평가액($)", "현재수익률(%)", "현재비중(%)",
                 "AI목표비중(%)", "조정금액($)", "주문수량(주)", "score", "upside_pct"
             ]
-            st.dataframe(
+        st.dataframe(
                 reb_df[result_cols].sort_values(by="AI목표비중(%)", ascending=False),
                 use_container_width=True,
                 hide_index=True
