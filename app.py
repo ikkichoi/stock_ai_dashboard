@@ -2,10 +2,11 @@ import os
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
+import plotly.express as px
 from database import init_db, load_history, load_latest_snapshot
 from collector import get_target_universe, sync_sp500_universe, run_ai_pipeline_once
-import plotly.express as px
 from notifier import notify_from_dataframe
+
 init_db()
 st.set_page_config(page_title="AI 주식 500+ Owner's Earnings 리서치", page_icon="🤖", layout="wide")
 
@@ -21,7 +22,7 @@ st.caption(
 with st.sidebar:
     st.header("⚙️ 500+ 리서치 엔진 제어")
 
-    if st.button("🌐 S&P 500 유니버스 동기화 (500+)", width="stretch"):
+    if st.button("🌐 S&P 500 유니버스 동기화 (500+)", use_container_width=True):
         with st.spinner("S&P 500 구성종목(500+) 동기화 중..."):
             try:
                 universe_df = sync_sp500_universe()
@@ -29,14 +30,14 @@ with st.sidebar:
                 st.rerun()
             except Exception as e:
                 st.exception(e)
-                
+
     st.divider()
     st.subheader("🚀 배치 AI 리서치 실행")
     sectors = ["전체 (All Sectors)"] + sorted(universe_df["sector"].dropna().unique().tolist())
     selected_sector = st.selectbox("대상 섹터 필터 (GICS 기준)", sectors)
     batch_limit = st.slider("1회 실행 종목 수 (API 안전 배치)", min_value=1, max_value=100, value=10)
 
-    if st.button("▶️ 선택 섹터 AI 분석 실행", type="primary", width="stretch"):
+    if st.button("▶️ 선택 섹터 AI 분석 실행", type="primary", use_container_width=True):
         prog_bar = st.progress(0)
         status_txt = st.empty()
 
@@ -68,7 +69,7 @@ with st.sidebar:
     target_ticker = target_row["ticker"]
     target_sector_label = target_row["sector"]
 
-    if st.button(f"⚡ '{selected_company}' 즉시 심층 분석", width="stretch"):
+    if st.button(f"⚡ '{selected_company}' 즉시 심층 분석", use_container_width=True):
         st.write(f"1️⃣ 버튼 클릭됨: {selected_company} ({target_ticker})")
         try:
             cnt = run_ai_pipeline_once(limit=1, specific_tickers=[target_ticker])
@@ -79,7 +80,33 @@ with st.sidebar:
                 st.success("✅ DB 저장 성공! 새로고침합니다.")
                 st.rerun()
         except Exception as e:
-            st.exception(e)  # 에러 전체 스택을 화면에 빨간 박스로 강제 출력
+            st.exception(e)
+
+    # 📲 사이드바 텔레그램 알림 센터 (with st.sidebar 블록 내부에 깔끔히 배치)
+    st.divider()
+    st.subheader("📲 텔레그램 알림 센터")
+    tg_min_score = st.number_input("알림 최소 AI 스코어", min_value=50, max_value=95, value=80, step=5)
+    tg_min_upside = st.number_input("알림 최소 안전마진(%)", min_value=0.0, max_value=100.0, value=15.0, step=5.0)
+
+    if st.button("🚀 현재 조건으로 텔레그램 리포트 발송", use_container_width=True):
+        with st.spinner("텔레그램으로 저평가 리포트 전송 중..."):
+            snap_df_tg = load_latest_snapshot()
+            raw_token = os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")
+            raw_cid = os.getenv("TELEGRAM_CHAT_ID") or st.secrets.get("TELEGRAM_CHAT_ID", "")
+            tg_token = str(raw_token).strip().strip('"').strip("'")
+            tg_chat_id = str(raw_cid).strip().strip('"').strip("'")
+
+            ok, detail_msg = notify_from_dataframe(
+                snap_df_tg,
+                min_score=int(tg_min_score),
+                min_upside=float(tg_min_upside),
+                bot_token=tg_token,
+                chat_id=tg_chat_id
+            )
+            if ok:
+                st.success("✅ 텔레그램 발송 완료! 스마트폰을 확인하세요.")
+            else:
+                st.error(f"❌ 실패 원인: {detail_msg}")
 
 # ================= 메인 탭 구성 =================
 tab1, tab2, tab3 = st.tabs([
@@ -100,7 +127,6 @@ with tab1:
         latest = history_df.iloc[0]
         st.subheader(f"📌 {selected_company} ({latest['ticker']}) — GICS: {latest['sector']}")
 
-        # 1단: 핵심 투자 지표
         c1, c2, c3, c4, c5 = st.columns(5)
         c1.metric("최근 종가", f"{latest['close_price']:,.2f}")
         c2.metric("AI 투자 스코어", f"{latest['score']} / 100")
@@ -109,7 +135,6 @@ with tab1:
         c4.metric("Base 안전마진(괴리율)", f"{upside:+.1f}%" if pd.notna(upside) else "N/A")
         c5.metric("업데이트 시각", str(latest["updated_at"])[:16])
 
-        # 2단: GAAP · Owner's Earnings · 레버리지 팩트
         st.markdown("#### 📐 재무 팩트 & Owner's Earnings (SBC 차감)")
         m1, m2, m3, m4, m5, m6 = st.columns(6)
         m1.metric("시가총액", latest.get("market_cap") or "N/A")
@@ -119,14 +144,12 @@ with tab1:
         m5.metric("EV/EBITDA", f"{latest['ev_ebitda']:.1f}x" if pd.notna(latest.get("ev_ebitda")) else "N/A")
         m6.metric("순부채/EBITDA", f"{latest['net_debt_ebitda']:.2f}x" if pd.notna(latest.get("net_debt_ebitda")) else "N/A")
 
-        # 3단: Bear / Base / Bull 목표주가 시나리오
         st.markdown("#### 🎯 12개월 적정주가 시나리오 (Bear / Base / Bull)")
         t1, t2, t3 = st.columns(3)
         t1.metric("🐻 Bear 시나리오", f"{latest['bear_target']:,.2f}" if pd.notna(latest.get("bear_target")) else "N/A")
         t2.metric("🎯 Base 기본가치", f"{latest['base_target']:,.2f}" if pd.notna(latest.get("base_target")) else "N/A")
         t3.metric("🐂 Bull 시나리오", f"{latest['bull_target']:,.2f}" if pd.notna(latest.get("bull_target")) else "N/A")
 
-        # 4단: AI 애널리스트 DCF 가정 & 회계 정상화 주의사항 & 7단계 근거
         with st.container(border=True):
             st.markdown(f"**⚖️ 주 평가법 & 멀티플:** `{latest.get('valuation_metric', 'N/A')}`")
             if latest.get("dcf_assumptions"):
@@ -137,7 +160,6 @@ with tab1:
             st.markdown("**🧠 7단계 기관 리서치 산출 근거:**")
             st.write(latest.get("reasoning") or "상세 근거가 기록되지 않았습니다.")
 
-        # 5단: 누적 시계열 차트
         chart_df = history_df.sort_values("id")
         fig = go.Figure()
         fig.add_trace(
@@ -159,7 +181,7 @@ with tab1:
             yaxis2=dict(title="AI 스코어", overlaying="y", side="right", range=[0, 100]),
             hovermode="x unified",
         )
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True)
 
 with tab2:
     st.subheader("🏆 500+ 유니버스 최신 AI 애널리스트 스코어 & 안전마진 랭킹")
@@ -184,7 +206,7 @@ with tab2:
             data=csv_bytes,
             file_name="ai_sp500_oe_research_report.csv",
             mime="text/csv",
-            width="stretch",
+            use_container_width=True,
         )
 
         st.write(f"필터링된 종목 수: **{len(filtered_df)}개** / 전체 학습 완료: **{len(snap_df)}개**")
@@ -195,38 +217,16 @@ with tab2:
             "valuation_metric", "normalization_note",
         ]
         existing_show_cols = [c for c in show_cols if c in filtered_df.columns]
-        st.dataframe(filtered_df[existing_show_cols], width="stretch", hide_index=True)
-        # ==========================================
-# [사이드바 추가] 텔레그램 리포트 즉시 발송 컨트롤
-# ==========================================
-st.sidebar.markdown("---")
-st.sidebar.subheader("📲 텔레그램 알림 센터")
-tg_min_score = st.sidebar.number_input("알림 최소 AI 스코어", min_value=50, max_value=95, value=80, step=5)
-tg_min_upside = st.sidebar.number_input("알림 최소 안전마진(%)", min_value=0.0, max_value=100.0, value=15.0, step=5.0)
+        st.dataframe(filtered_df[existing_show_cols], use_container_width=True, hide_index=True)
 
-if st.sidebar.button("🚀 현재 조건으로 텔레그램 리포트 발송", use_container_width=True):
-    with st.spinner("텔레그램으로 저평가 리포트 전송 중..."):
-        snap_df = load_latest_snapshot()
-        tg_token = os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")
-        tg_chat_id = os.getenv("TELEGRAM_CHAT_ID") or st.secrets.get("TELEGRAM_CHAT_ID", "")
-        ok, detail_msg = notify_from_dataframe(
-            snap_df,
-            min_score=int(tg_min_score),
-            min_upside=float(tg_min_upside),
-            bot_token=tg_token,
-            chat_id=tg_chat_id
-        )
-        if ok:
-            st.sidebar.success("✅ 텔레그램 발송 완료! 스마트폰을 확인하세요.")
-        else:
-            st.sidebar.error(f"❌ 실패 원인: {detail_msg}")# ==========================================
-# [신규 Tab 3] 섹터 4사분면 매트릭스 & 포트폴리오 비중 시뮬레이터
-# ==========================================
 with tab3:
     st.subheader("🎯 수익성(OPM) vs 안전마진(Upside) 4사분면 매트릭스")
     st.caption("우측 상단(고수익성 + 높은 안전마진)에 위치한 종목일수록 펀더멘털 대비 저평가 매력이 높습니다.")
     df = load_latest_snapshot()
-    if not df.empty:
+
+    if df.empty:
+        st.warning("아직 분석된 종목 데이터가 없습니다.")
+    else:
         chart_df = df[(df["gaap_opm"].between(-20, 90)) & (df["upside_pct"].between(-50, 150))].copy()
 
         fig = px.scatter(
