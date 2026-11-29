@@ -215,7 +215,7 @@ if st.sidebar.button("🚀 현재 조건으로 텔레그램 리포트 발송", u
 with tab3:
     st.subheader("🎯 수익성(OPM) vs 안전마진(Upside) 4사분면 매트릭스")
     st.caption("우측 상단(고수익성 + 높은 안전마진)에 위치한 종목일수록 펀더멘털 대비 저평가 매력이 높습니다.")
-
+    df = load_latest_snapshot()
     if not df.empty:
         chart_df = df[(df["gaap_opm"].between(-20, 90)) & (df["upside_pct"].between(-50, 150))].copy()
 
