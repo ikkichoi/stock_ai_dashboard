@@ -1,5 +1,3 @@
-from turtle import st
-
 import plotly.express as px
 from notifier import notify_top_undervalued_stocks
 
