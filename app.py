@@ -1,3 +1,5 @@
+from turtle import st
+
 import plotly.express as px
 from notifier import notify_top_undervalued_stocks
 
@@ -85,7 +87,6 @@ with tab3:
             c3.metric("포트폴리오 평균 AI 스코어", f"{avg_score:.1f}점")
 
             st.dataframe(watch_df, use_container_width=True, hide_index=True)
-            if selected_watchlist:
             st.markdown("---")
             st.subheader("⚖️ AI 스코어 · 안전마진 가중 최적 비중 배분 (Position Sizing)")
             total_capital = st.number_input(
