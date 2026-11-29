@@ -4,8 +4,7 @@ import plotly.graph_objects as go
 from database import init_db, load_history, load_latest_snapshot
 from collector import get_target_universe, sync_sp500_universe, run_ai_pipeline_once
 import plotly.express as px
-from notifier import notify_top_undervalued_stocks
-
+from notifier import notify_from_dataframe
 init_db()
 st.set_page_config(page_title="AI 주식 500+ Owner's Earnings 리서치", page_icon="🤖", layout="wide")
 
@@ -206,9 +205,20 @@ tg_min_upside = st.sidebar.number_input("알림 최소 안전마진(%)", min_val
 
 if st.sidebar.button("🚀 현재 조건으로 텔레그램 리포트 발송", use_container_width=True):
     with st.spinner("텔레그램으로 저평가 리포트 전송 중..."):
-        notify_top_undervalued_stocks(min_score=int(tg_min_score), min_upside=float(tg_min_upside))
-        st.sidebar.success("✅ 텔레그램 발송 완료! 스마트폰을 확인하세요.")
-
+        snap_df = load_latest_snapshot()
+        tg_token = os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")
+        tg_chat_id = os.getenv("TELEGRAM_CHAT_ID") or st.secrets.get("TELEGRAM_CHAT_ID", "")
+        ok = notify_from_dataframe(
+            snap_df,
+            min_score=int(tg_min_score),
+            min_upside=float(tg_min_upside),
+            bot_token=tg_token,
+            chat_id=tg_chat_id
+        )
+        if ok:
+            st.sidebar.success("✅ 텔레그램 발송 완료! 스마트폰을 확인하세요.")
+        else:
+            st.sidebar.error("❌ Streamlit Secrets에 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID가 설정되었는지 확인하세요.")
 # ==========================================
 # [신규 Tab 3] 섹터 4사분면 매트릭스 & 포트폴리오 비중 시뮬레이터
 # ==========================================
