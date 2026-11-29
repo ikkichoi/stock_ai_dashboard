@@ -223,7 +223,7 @@ with tab3:
     st.markdown("---")
     st.subheader("💼 내 실제 계좌 리밸런싱 & 비중 자동 조정 시뮬레이터")
     st.caption("현재 보유 수량과 평단가를 표에 직접 입력하면, AI 스코어·안전마진 기반 목표 비중 달성을 위한 매수/매도 주수를 계산합니다.")
-
+    df = load_latest_snapshot()
     available_tickers = sorted(df["ticker"].dropna().unique().tolist())
     default_tickers = [t for t in ["GOOGL", "NFLX", "APP", "TMUS"] if t in available_tickers]
     if not default_tickers and available_tickers:
