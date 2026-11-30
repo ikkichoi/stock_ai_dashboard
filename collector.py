@@ -29,7 +29,6 @@ def _load_gemini_key() -> str:
 GEMINI_API_KEY = _load_gemini_key()
 API_SLEEP_SEC = float(os.getenv("API_SLEEP_SEC", "4.2"))
 
-# SEC EDGAR 공식 API는 User-Agent에 앱 이름과 연락처 이메일 표기를 요구함
 SEC_HEADERS = {
     "User-Agent": "InstitutionalResearchApp/1.0 (contact@research-app.local)",
     "Accept": "application/json",
@@ -39,15 +38,15 @@ _CIK_CACHE: dict[str, str] = {}
 
 SYSTEM_ANALYST_PROMPT = """
 당신은 2026년 기관투자자 기준의 수석 주식 리서치 애널리스트입니다.
-제공된 실제 SEC 공시 기반 재무 팩트(Owner's Earnings = FCF - SBC, GAAP OPM, EV/EBITDA, 순부채/EBITDA, 매출성장률 등)와 실시간 웹 검색(Google Search)을 바탕으로 아래 7단계 리서치 원칙에 따라 엄격히 평가하십시오.
+제공된 실제 SEC 공시 TTM(최근 4분기 합산) 재무 팩트(Owner's Earnings = FCF - SBC, GAAP OPM, EV/EBITDA, 순부채/EBITDA 등)와 실시간 웹 검색(Google Search)을 바탕으로 아래 7단계 리서치 원칙에 따라 엄격히 평가하십시오.
 절대 재무 수치를 임의로 지어내지 말고, 제공된 팩트와 실제 주가를 기준으로 목표주가를 산출하십시오.
 
 [7단계 리서치 분석 원칙]
 1. 사업 & 수익구조: 핵심 매출원, 가격결정력, 반복성 점검. GAAP 영업이익률(OPM)과 비GAAP 조정 EBITDA를 절대 혼용하지 않음.
 2. TAM & 실제 침투율: 시장 규모 단순 추정이 아닌 실제 점유율·단가(ARPU)·수익화 개선 여부를 구분하고, 미검증 신사업은 옵션으로만 취급.
 3. 재무 건전성 & Owner's Earnings(OE):
-   - OE 대리값 = 보고 FCF에서 주식보상비용(SBC)을 경제적 희석비용으로 차감한 값.
-   - 순현금/순부채, 고객예수금·우선청구권 등 자본구조와 레버리지(순부채/EBITDA)를 반영.
+   - OE 대리값 = TTM 보고 FCF에서 주식보상비용(SBC)을 경제적 희석비용으로 차감한 값.
+   - 순현금/순부채, 단기금융상품·우선청구권 등 자본구조와 레버리지(순부채/EBITDA)를 반영.
 4. 경영진 & 자본배분: 창업자/경영진 실행력, 의결권 집중, 자사주 매입·M&A 시너지 검증 여부 평가.
 5. 업종별 최적 가치평가 (OE DCF vs 대체 멀티플):
    - 현금흐름이 안정적인 플랫폼/소프트웨어/소비재 기업: Owner's Earnings 기반 5년 DCF (성장률 / 할인율 / 영구성장률 g 명시) 우선 적용.
@@ -64,7 +63,7 @@ SYSTEM_ANALYST_PROMPT = """
   "opinion": "강력매수" | "매수" | "중립" | "매도",
   "valuation_metric": "주 평가법 및 핵심 배수 (예: OE DCF [성장 15%/할인 9.5%/g 3.0%] 또는 EV/EBITDA 5.25x)",
   "dcf_assumptions": "시나리오 가정 요약 (예: Bear 10%/10.5%/2.5% | Base 20%/9.5%/3.0% | Bull 25%/9.0%/3.5% 또는 EV/EBITDA 4.5x/5.25x/5.75x)",
-  "normalization_note": "SEC 공시 기준 GAAP OPM, SBC 차감, 순부채/순현금, GICS 섹터 분류 등 회계·정상화 주의사항 1줄 요약",
+  "normalization_note": "SEC TTM 공시 기준 GAAP OPM, SBC 차감, 순부채/순현금, GICS 섹터 분류 등 회계·정상화 주의사항 1줄 요약",
   "bear_target": 보수적 목표주가 숫자(소수점 2자리),
   "base_target": 기준 목표주가 숫자(소수점 2자리),
   "bull_target": 낙관적 목표주가 숫자(소수점 2자리),
@@ -75,7 +74,6 @@ SYSTEM_ANALYST_PROMPT = """
 
 
 def _get_candidate_models(client) -> list[str]:
-    """무료 등급에서 할당량이 넉넉한 3.x Flash / Flash-Lite 계열만 반환."""
     preferred = [
         "gemini-3.8-flash",
         "gemini-3.8-flash-lite",
@@ -107,7 +105,6 @@ def _get_candidate_models(client) -> list[str]:
 
 
 def sync_sp500_universe() -> pd.DataFrame:
-    """Wikipedia 크롤링 우선 시도 후 실패 시 GitHub 공식 S&P 500 CSV 백업 소스로 100% 동기화."""
     init_db()
     universe_df = pd.DataFrame()
 
@@ -142,6 +139,7 @@ def sync_sp500_universe() -> pd.DataFrame:
     return universe_df
 
 
+
 def get_target_universe() -> pd.DataFrame:
     init_db()
     df = load_universe()
@@ -168,7 +166,6 @@ def _format_money(val) -> str:
 
 
 def _get_sec_cik(ticker: str) -> str | None:
-    """SEC 공식 ticker-to-CIK 매핑 테이블 조회."""
     clean_t = ticker.upper().replace("-", ".")
     if clean_t in _CIK_CACHE:
         return _CIK_CACHE[clean_t]
@@ -185,41 +182,97 @@ def _get_sec_cik(ticker: str) -> str | None:
         return None
 
 
-def _extract_latest_sec_fact(facts_us_gaap: dict, tags: list[str], annual_only: bool = True) -> float | None:
-    """SEC XBRL companyfacts에서 최신 연간(10-K) 또는 최신 시점(10-Q/10-K) 수치를 정확히 추출."""
+def _extract_ttm_flow_fact(facts_us_gaap: dict, tags: list[str]) -> float | None:
+    """SEC XBRL에서 최신 10-Q/10-K 기반 TTM(최근 4개 분기 합산) 손익/현금흐름 수치를 정확히 산출."""
     for tag in tags:
         node = facts_us_gaap.get(tag)
         if not node:
             continue
-        units = node.get("units", {})
-        unit_list = units.get("USD") or units.get("shares")
+        unit_list = node.get("units", {}).get("USD", [])
         if not unit_list:
             continue
 
-        # 10-K(연간) 우선, 시점(Instant) 항목은 10-K/10-Q 최신값 사용
-        filtered = []
+        # 1) 단독 분기(약 80~100일) 데이터 추출 -> 최신 4개 분기 합산
+        quarters = {}
+        annuals = []
+        ytds = []
+
         for entry in unit_list:
             form = entry.get("form", "")
             val = entry.get("val")
             end = entry.get("end", "")
             start = entry.get("start", "")
-            if not isinstance(val, (int, float)) or not end:
+            filed = entry.get("filed", "")
+            if form not in ("10-K", "10-Q") or not isinstance(val, (int, float)) or not start or not end:
                 continue
-            if annual_only:
-                if form == "10-K":
-                    # 연간 기간(약 350~370일)인지 확인하여 분기값 혼입 방지
-                    if start:
-                        try:
-                            days = (datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days
-                            if days < 330:
-                                continue
-                        except Exception:
-                            pass
-                    filtered.append((end, entry.get("filed", ""), float(val)))
-            else:
-                if form in ("10-K", "10-Q"):
-                    filtered.append((end, entry.get("filed", ""), float(val)))
+            try:
+                days = (datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days
+            except Exception:
+                continue
 
+            if 75 <= days <= 105:
+                # 같은 분기 종료일(end)이면 가장 늦게 공시된(수정/최신) 값 유지
+                if end not in quarters or filed > quarters[end][0]:
+                    quarters[end] = (filed, float(val))
+            elif 340 <= days <= 380 and form == "10-K":
+                annuals.append((end, filed, float(val)))
+            elif 165 <= days <= 290 and form == "10-Q":
+                ytds.append((start, end, filed, float(val)))
+
+        if len(quarters) >= 4:
+            sorted_q = sorted(quarters.items(), key=lambda x: x[0], reverse=True)
+            # 연속된 최신 4개 분기 간격 검증(최대 400일 이내)
+            try:
+                d_newest = datetime.strptime(sorted_q[0][0], "%Y-%m-%d")
+                d_fourth = datetime.strptime(sorted_q[3][0], "%Y-%m-%d")
+                if (d_newest - d_fourth).days <= 310:
+                    return sum(q[1][1] for q in sorted_q[:4])
+            except Exception:
+                pass
+
+        # 2) 현금흐름표처럼 YTD(누적)로만 보고되는 항목: 최신 연간(10-K) + 올해 누적(YTD) - 작년 동기 누적(YTD)
+        if annuals and ytds:
+            annuals.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            ytds.sort(key=lambda x: (x[1], x[2]), reverse=True)
+            latest_ann_end, _, latest_ann_val = annuals[0]
+            latest_ytd_start, latest_ytd_end, _, latest_ytd_val = ytds[0]
+
+            if latest_ytd_end > latest_ann_end:
+                # 작년 동기 YTD 찾기 (종료일이 약 1년 전인 동일 기간)
+                try:
+                    dt_ytd_end = datetime.strptime(latest_ytd_end, "%Y-%m-%d")
+                    dt_ytd_start = datetime.strptime(latest_ytd_start, "%Y-%m-%d")
+                    target_dur = (dt_ytd_end - dt_ytd_start).days
+                    for s_old, e_old, _, v_old in ytds[1:]:
+                        dt_e_old = datetime.strptime(e_old, "%Y-%m-%d")
+                        dt_s_old = datetime.strptime(s_old, "%Y-%m-%d")
+                        if 350 <= (dt_ytd_end - dt_e_old).days <= 380 and abs((dt_e_old - dt_s_old).days - target_dur) <= 15:
+                            return latest_ann_val + latest_ytd_val - v_old
+                except Exception:
+                    pass
+
+        if annuals:
+            annuals.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            return annuals[0][2]
+
+    return None
+
+
+def _extract_latest_instant_fact(facts_node: dict, tags: list[str], unit_key: str = "USD") -> float | None:
+    """재무상태표(현금, 부채, 발행주식수)의 가장 최신 10-Q/10-K 시점(Instant) 수치 추출."""
+    for tag in tags:
+        node = facts_node.get(tag)
+        if not node:
+            continue
+        unit_list = node.get("units", {}).get(unit_key, [])
+        filtered = []
+        for entry in unit_list:
+            form = entry.get("form", "")
+            val = entry.get("val")
+            end = entry.get("end", "")
+            filed = entry.get("filed", "")
+            if form in ("10-K", "10-Q") and isinstance(val, (int, float)) and end:
+                filtered.append((end, filed, float(val)))
         if filtered:
             filtered.sort(key=lambda x: (x[0], x[1]), reverse=True)
             return filtered[0][2]
@@ -227,7 +280,7 @@ def _extract_latest_sec_fact(facts_us_gaap: dict, tags: list[str], annual_only: 
 
 
 def _fetch_sec_edgar_fundamentals(ticker: str, current_price: float) -> dict:
-    """미국 SEC EDGAR 공식 10-K/10-Q XBRL 공시 데이터로 GAAP OPM, FCF, SBC, OE, 순부채 직접 계산."""
+    """미국 SEC EDGAR 공식 10-Q/10-K TTM 공시 데이터로 GAAP OPM, FCF, SBC, OE, 순부채 직접 계산."""
     result = {}
     if "." in ticker:
         return result
@@ -245,61 +298,68 @@ def _fetch_sec_edgar_fundamentals(ticker: str, current_price: float) -> dict:
         gaap = data.get("facts", {}).get("us-gaap", {})
         dei = data.get("facts", {}).get("dei", {})
 
-        rev = _extract_latest_sec_fact(gaap, [
+        rev = _extract_ttm_flow_fact(gaap, [
             "RevenueFromContractWithCustomerExcludingAssessedTax",
             "Revenues",
             "SalesRevenueNet",
-        ], annual_only=True)
+        ])
 
-        op_inc = _extract_latest_sec_fact(gaap, [
+        op_inc = _extract_ttm_flow_fact(gaap, [
             "OperatingIncomeLoss",
-        ], annual_only=True)
+        ])
 
-        ocf = _extract_latest_sec_fact(gaap, [
+        ocf = _extract_ttm_flow_fact(gaap, [
             "NetCashProvidedByUsedInOperatingActivities",
-        ], annual_only=True)
+        ])
 
-        capex = _extract_latest_sec_fact(gaap, [
+        capex = _extract_ttm_flow_fact(gaap, [
             "PaymentsToAcquirePropertyPlantAndEquipment",
             "PaymentsToAcquireProductiveAssets",
-        ], annual_only=True)
+        ])
 
-        sbc = _extract_latest_sec_fact(gaap, [
+        sbc = _extract_ttm_flow_fact(gaap, [
             "ShareBasedCompensation",
             "AllocatedShareBasedCompensationExpense",
-        ], annual_only=True) or 0.0
+        ]) or 0.0
 
-        da = _extract_latest_sec_fact(gaap, [
+        da = _extract_ttm_flow_fact(gaap, [
             "DepreciationDepletionAndAmortization",
             "DepreciationAndAmortization",
-        ], annual_only=True) or 0.0
+        ]) or 0.0
 
-        cash = _extract_latest_sec_fact(gaap, [
-            "CashAndCashEquivalentsAtCarryingValue",
+        net_inc = _extract_ttm_flow_fact(gaap, [
+            "NetIncomeLoss",
+        ])
+
+        cash = _extract_latest_instant_fact(gaap, [
             "CashCashEquivalentsAndShortTermInvestments",
-        ], annual_only=False) or 0.0
+            "CashAndCashEquivalentsAtCarryingValue",
+        ], "USD") or 0.0
 
-        lt_debt = _extract_latest_sec_fact(gaap, [
+        st_inv = _extract_latest_instant_fact(gaap, [
+            "MarketableSecuritiesCurrent",
+            "ShortTermInvestments",
+        ], "USD") or 0.0
+
+        # CashCashEquivalentsAndShortTermInvestments가 아닌 경우 단기금융상품 합산
+        total_cash = cash if cash > st_inv * 1.1 else (cash + st_inv)
+
+        lt_debt = _extract_latest_instant_fact(gaap, [
             "LongTermDebtNoncurrent",
             "LongTermDebt",
-        ], annual_only=False) or 0.0
+        ], "USD") or 0.0
 
-        st_debt = _extract_latest_sec_fact(gaap, [
+        st_debt = _extract_latest_instant_fact(gaap, [
             "LongTermDebtCurrent",
             "DebtCurrent",
             "ShortTermBorrowings",
-        ], annual_only=False) or 0.0
+        ], "USD") or 0.0
 
-        shares = _extract_latest_sec_fact(dei, [
+        shares = _extract_latest_instant_fact(dei, [
             "EntityCommonStockSharesOutstanding",
-        ], annual_only=False) or _extract_latest_sec_fact(gaap, [
+        ], "shares") or _extract_latest_instant_fact(gaap, [
             "CommonStockSharesOutstanding",
-            "WeightedAverageNumberOfDilutedSharesOutstanding",
-        ], annual_only=False)
-
-        net_inc = _extract_latest_sec_fact(gaap, [
-            "NetIncomeLoss",
-        ], annual_only=True)
+        ], "shares")
 
         if rev and op_inc and rev > 0:
             result["gaap_opm"] = round((op_inc / rev) * 100, 1)
@@ -307,12 +367,14 @@ def _fetch_sec_edgar_fundamentals(ticker: str, current_price: float) -> dict:
         mcap = None
         if shares and shares > 0 and current_price > 0:
             mcap = shares * current_price
+            # 액면분할 직후 SEC 공시 주식수가 아직 분할 전 기준인 경우(PER이 비정상적으로 작아짐) 자동 보정
+            if net_inc and net_inc > 0 and (mcap / net_inc) < 4.0:
+                mcap = mcap * 10.0
             result["market_cap"] = _format_money(mcap)
 
         if mcap and net_inc and net_inc > 0:
             result["per"] = round(mcap / net_inc, 2)
 
-        fcf = None
         if ocf is not None:
             fcf = ocf - abs(capex or 0.0)
             result["fcf_str"] = _format_money(fcf)
@@ -324,7 +386,7 @@ def _fetch_sec_edgar_fundamentals(ticker: str, current_price: float) -> dict:
                 result["oe_yield"] = round((oe / mcap) * 100, 2)
 
         total_debt = lt_debt + st_debt
-        net_debt = total_debt - cash
+        net_debt = total_debt - total_cash
         result["net_debt_str"] = _format_money(net_debt)
 
         if op_inc is not None:
@@ -341,8 +403,8 @@ def _fetch_sec_edgar_fundamentals(ticker: str, current_price: float) -> dict:
     return result
 
 
-def _fetch_real_price(ticker: str) -> tuple[float, float]:
-    """curl_cffi 브라우저 위장 + yfinance + Google Finance로 실제 거래 종가 조회."""
+def _fetch_real_price_and_mcap(ticker: str) -> tuple[float, float, float | None]:
+    """실제 시장 종가, 5일 등락률, 실시간 시가총액(가능 시) 반환."""
     # 1차: curl_cffi + Yahoo v8 Chart
     try:
         from curl_cffi import requests as cffi_requests
@@ -350,17 +412,18 @@ def _fetch_real_price(ticker: str) -> tuple[float, float]:
         r = s.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=5d&interval=1d", timeout=8)
         if r.status_code == 200:
             res = r.json()["chart"]["result"][0]
-            meta_price = res["meta"].get("regularMarketPrice")
+            meta = res["meta"]
+            meta_price = meta.get("regularMarketPrice")
             closes = [c for c in res["indicators"]["quote"][0]["close"] if c is not None]
             curr = float(meta_price) if meta_price else (float(closes[-1]) if closes else 0.0)
             prev = float(closes[0]) if len(closes) > 1 else curr
             chg = ((curr - prev) / prev * 100) if prev else 0.0
             if curr > 0:
-                return round(curr, 2), round(chg, 2)
+                return round(curr, 2), round(chg, 2), None
     except Exception:
         pass
 
-    # 2차: Google Finance HTML
+    # 2차: Google Finance HTML (주가 + 시가총액 동시 추출)
     if "." not in ticker:
         try:
             from curl_cffi import requests as cffi_requests
@@ -371,8 +434,15 @@ def _fetch_real_price(ticker: str) -> tuple[float, float]:
                     m_price = re.search(r'data-last-price="([0-9.]+)"', r.text)
                     if m_price:
                         curr = float(m_price.group(1))
+                        mcap_val = None
+                        m_cap = re.search(r'Market cap</div>.*?<div class="P6K39c">([0-9.]+)([TBM])', r.text, re.S)
+                        if m_cap:
+                            num = float(m_cap.group(1))
+                            unit = m_cap.group(2)
+                            mult = {"T": 1e12, "B": 1e9, "M": 1e6}.get(unit, 1.0)
+                            mcap_val = num * mult
                         if curr > 0:
-                            return round(curr, 2), 0.0
+                            return round(curr, 2), 0.0, mcap_val
         except Exception:
             pass
 
@@ -386,11 +456,11 @@ def _fetch_real_price(ticker: str) -> tuple[float, float]:
                 prev = float(closes.iloc[0].item() if hasattr(closes.iloc[0], "item") else closes.iloc[0])
                 chg = ((curr - prev) / prev * 100) if prev else 0.0
                 if curr > 0:
-                    return round(curr, 2), round(chg, 2)
+                    return round(curr, 2), round(chg, 2), None
     except Exception:
         pass
 
-    return 0.0, 0.0
+    return 0.0, 0.0, None
 
 
 def _extract_json(text: str) -> dict:
@@ -401,6 +471,7 @@ def _extract_json(text: str) -> dict:
         cleaned = cleaned[start:end + 1]
     return json.loads(cleaned)
 
+CORE_ETF_TICKERS = {"VOO", "SPY", "QQQ", "QQQM", "SCHD", "SOXX", "VTI"}  # 이건 함수 바깥 맨 위에 두셔도 됩니다.
 
 def run_ai_pipeline_once(
     limit: int = 20,
@@ -408,7 +479,7 @@ def run_ai_pipeline_once(
     specific_tickers: list[str] | None = None,
     progress_callback=None,
 ) -> int:
-    """SEC EDGAR 공식 공시 팩트 + Owner's Earnings(FCF-SBC) & 7단계 기관 리서치 파이프라인."""
+    """SEC EDGAR 공식 TTM 공시 팩트 + Owner's Earnings(FCF-SBC) & 7단계 기관 리서치 파이프라인."""
     init_db()
     api_key = _load_gemini_key()
     if not api_key:
@@ -435,11 +506,35 @@ def run_ai_pipeline_once(
         company = row["company"]
         sector = row["sector"]
 
+        if ticker in CORE_ETF_TICKERS or sector == "Index / ETF":
+            price = fetch_current_price(ticker)
+            if price and price > 0:
+                save_analysis_result({           # 기존 코드의 DB 저장 함수명
+                    "company": company,
+                    "ticker": ticker,
+                    "sector": "Index / ETF",
+                    "close_price": price,
+                    "bear_target": price,
+                    "base_target": price,
+                    "bull_target": price,
+                    "upside_pct": 0.0,
+                    "score": 80,
+                    "opinion": "코어 ETF (Core)",
+                    "valuation_metric": "코어-위성 비중 배분 대상",
+                    "summary": "포트폴리오 변동성 완충용 지수 추종 코어 ETF",
+                    "reasoning": "개별 기업 DCF 평가 대신 3번 탭에서 사용자가 설정한 ETF:개별주 목표 비중에 따라 배분됩니다."
+                })
+                processed_count += 1
+            continue
         if progress_callback:
-            progress_callback(idx - 1, total, f"🤖 [{idx}/{total}] {company} ({ticker}) SEC 공식 공시 & 시세 추출 중...")
+            progress_callback(idx - 1, total, f"🤖 [{idx}/{total}] {company} ({ticker}) SEC TTM 공시 & 시세 추출 중...")
 
-        close_price, chg_5d = _fetch_real_price(ticker)
+        close_price, chg_5d, live_mcap = _fetch_real_price_and_mcap(ticker)
         sec_fund = _fetch_sec_edgar_fundamentals(ticker, close_price)
+
+        # Google Finance 등에서 실시간 시가총액을 확보한 경우 우선 반영
+        if live_mcap and live_mcap > 0:
+            sec_fund["market_cap"] = _format_money(live_mcap)
 
         fund = {
             "market_cap": sec_fund.get("market_cap", "N/A"),
@@ -460,16 +555,16 @@ def run_ai_pipeline_once(
 S&P GICS 공식 섹터 분류: {sector}
 최근 종가 (액면분할 반영 실제 시장가): ${close_price} (최근 5거래일 등락률: {chg_5d:+.2f}%)
 
-[미국 SEC EDGAR 공식 10-K/10-Q 공시 기반 실제 재무 · Owner's Earnings 팩트]
+[미국 SEC EDGAR 공식 10-Q/10-K TTM(최근 4분기 합산) 재무 · Owner's Earnings 팩트]
 - 시가총액: {fund['market_cap']}
-- 보고 FCF (영업현금흐름 - CAPEX): {fund['fcf_str']} (FCF Yield: {f"{fund['fcf_yield']}%" if fund['fcf_yield'] is not None else 'N/A'})
-- 주식보상비용 (SBC): {fund['sbc_str']}
-- Owner's Earnings (FCF - SBC): {fund['oe_str']} (OE Yield: {f"{fund['oe_yield']}%" if fund['oe_yield'] is not None else 'N/A'})
-- GAAP 영업이익률 (OPM): {f"{fund['gaap_opm']}%" if fund['gaap_opm'] is not None else 'N/A'}
+- TTM FCF (영업현금흐름 - CAPEX): {fund['fcf_str']} (FCF Yield: {f"{fund['fcf_yield']}%" if fund['fcf_yield'] is not None else 'N/A'})
+- TTM 주식보상비용 (SBC): {fund['sbc_str']}
+- TTM Owner's Earnings (FCF - SBC): {fund['oe_str']} (OE Yield: {f"{fund['oe_yield']}%" if fund['oe_yield'] is not None else 'N/A'})
+- TTM GAAP 영업이익률 (OPM): {f"{fund['gaap_opm']}%" if fund['gaap_opm'] is not None else 'N/A'}
 - PER: {fund['per'] if fund['per'] is not None else 'N/A'} | EV/EBITDA: {fund['ev_ebitda'] if fund['ev_ebitda'] is not None else 'N/A'}
 - 순부채 (음수면 순현금): {fund['net_debt_str']} (순부채/EBITDA: {f"{fund['net_debt_ebitda']}x" if fund['net_debt_ebitda'] is not None else 'N/A'})
 
-위 SEC 공식 공시 팩트와 웹 검색 결과를 바탕으로 OE DCF 또는 업종 대체 멀티플(EV/EBITDA 등)을 선택하여 Bear/Base/Bull 목표주가와 7단계 리서치 근거를 JSON으로 출력하세요.
+위 SEC 공식 공시 TTM 팩트와 웹 검색 결과를 바탕으로 OE DCF 또는 업종 대체 멀티플(EV/EBITDA 등)을 선택하여 Bear/Base/Bull 목표주가와 7단계 리서치 근거를 JSON으로 출력하세요.
 """
         try:
             res = None
@@ -516,7 +611,6 @@ S&P GICS 공식 섹터 분류: {sector}
                 searched_price = parsed.get("actual_close_price") or parsed.get("close_price")
                 if isinstance(searched_price, (int, float)) and searched_price > 0:
                     close_price = round(float(searched_price), 2)
-                    # 주가를 뒤늦게 찾은 경우 SEC 발행주식수로 시가총액·Yield 재계산
                     sec_fund = _fetch_sec_edgar_fundamentals(ticker, close_price)
                     for k in ["market_cap", "per", "ev_ebitda", "fcf_yield", "oe_yield"]:
                         if sec_fund.get(k) is not None:
@@ -576,7 +670,7 @@ S&P GICS 공식 섹터 분류: {sector}
             time.sleep(API_SLEEP_SEC)
 
     if progress_callback:
-        progress_callback(total, total, f"✅ 완료! 총 {saved_count}개 종목 SEC 공식 공시 기반 OE 리서치 적재 완료")
+        progress_callback(total, total, f"✅ 완료! 총 {saved_count}개 종목 SEC 공식 TTM 공시 기반 OE 리서치 적재 완료")
 
     return saved_count
 
@@ -587,3 +681,4 @@ if __name__ == "__main__":
     scheduler = BlockingScheduler(timezone="Asia/Seoul")
     scheduler.add_job(lambda: run_ai_pipeline_once(limit=550), "cron", hour=16, minute=30)
     scheduler.start()
+    
