@@ -1,3 +1,4 @@
+from backtester import run_portfolio_backtest
 import os
 import streamlit as st
 import pandas as pd
@@ -336,3 +337,73 @@ with tab3:
                 use_container_width=True,
                 hide_index=True
             )
+            st.markdown("---")
+            st.subheader("📈 포트폴리오 백테스팅 & 리스크 진단 (vs S&P 500)")
+            st.caption("AI 추천 목표 비중으로 과거 1년/3년간 운용했을 때의 누적 수익률 곡선, 최대낙폭(MDD), 샤프 지수 및 섹터 편중도를 진단합니다.")
+
+            bt_col1, bt_col2 = st.columns([1, 2])
+            bt_period = bt_col1.selectbox("백테스트 기간 선택", ["1y", "2y", "3y", "5y"], index=0)
+
+            if bt_col2.button("🔍 현재 목표 비중으로 백테스트 & 리스크 진단 실행", type="primary"):
+                with st.spinner("과거 주가 시계열 수집 및 리스크 지표 산출 중..."):
+                    weight_map = dict(zip(reb_df["티커"], reb_df["AI목표비중(%)"] / 100.0))
+                    bt_res = run_portfolio_backtest(weight_map, benchmark_ticker="VOO", period=bt_period)
+
+                    if "error" in bt_res:
+                        st.error(bt_res["error"])
+                    else:
+                        # 1) 핵심 리스크 성과 카드 4개
+                        r1, r2, r3, r4 = st.columns(4)
+                        r1.metric(
+                            "연환산 수익률 (CAGR)",
+                            f"{bt_res['ann_return']:+.2f}%",
+                            delta=f"VOO 대비 {bt_res['alpha']:+.2f}%p"
+                        )
+                        r2.metric(
+                            "최대낙폭 (MDD)",
+                            f"{bt_res['max_drawdown']:.2f}%",
+                            delta=f"VOO MDD {bt_res['bench_mdd']:.2f}%",
+                            delta_color="inverse"
+                        )
+                        r3.metric("샤프 지수 (Sharpe)", f"{bt_res['sharpe_ratio']:.2f}")
+                        r4.metric("연환산 변동성", f"{bt_res['ann_vol']:.2f}%")
+
+                        # 2) 누적 수익률 곡선 & 섹터 편중도 차트 나란히 배치
+                        chart_c1, chart_c2 = st.columns([3, 2])
+
+                        with chart_c1:
+                            curve_df = bt_res["curve_df"]
+                            fig_perf = go.Figure()
+                            fig_perf.add_trace(go.Scatter(
+                                x=curve_df["날짜"], y=curve_df["내 추천 포트폴리오"],
+                                name="내 추천 포트폴리오", line=dict(width=3, color="#2563EB")
+                            ))
+                            fig_perf.add_trace(go.Scatter(
+                                x=curve_df["날짜"], y=curve_df["벤치마크 (VOO)"],
+                                name="벤치마크 (VOO)", line=dict(width=2, dash="dash", color="#6B7280")
+                            ))
+                            fig_perf.update_layout(
+                                title=f"누적 자산 성장 추이 (초기 자본 = 100, 기간: {bt_period})",
+                                yaxis_title="자산 지수 (기준=100)",
+                                hovermode="x unified",
+                                height=400
+                            )
+                            st.plotly_chart(fig_perf, use_container_width=True)
+
+                        with chart_c2:
+                            # 섹터 편중도 도넛 차트
+                            sector_alloc = reb_df.groupby("sector")["AI목표비중(%)"].sum().reset_index()
+                            fig_pie = px.pie(
+                                sector_alloc,
+                                values="AI목표비중(%)",
+                                names="sector",
+                                hole=0.45,
+                                title="GICS 섹터별 자산 배분 편중도"
+                            )
+                            fig_pie.update_layout(height=400)
+                            st.plotly_chart(fig_pie, use_container_width=True)
+
+                            # 특정 섹터 50% 초과 시 리스크 경고
+                            max_sec = sector_alloc.sort_values(by="AI목표비중(%)", ascending=False).iloc[0]
+                            if max_sec["sector"] != "Index / ETF" and max_sec["AI목표비중(%)"] > 50:
+                                st.warning(f"⚠️ **섹터 쏠림 주의:** 개별 섹터(**{max_sec['sector']}**) 비중이 **{max_sec['AI목표비중(%)']:.1f}%**로 과도하게 집중되어 있습니다.")
