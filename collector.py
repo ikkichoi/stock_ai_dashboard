@@ -156,6 +156,8 @@ def get_target_universe() -> pd.DataFrame:
             df = sync_sp500_universe()
         except Exception as e:
             print(f"[유니버스 동기화 경고] {e}", flush=True)
+    etf_df = pd.DataFrame(CORE_ETFS)
+    df = pd.concat([df, etf_df], ignore_index=True).drop_duplicates(subset=["ticker"], keep="first")
     return df
 
 
