@@ -138,7 +138,15 @@ def sync_sp500_universe() -> pd.DataFrame:
     save_universe(universe_df)
     return universe_df
 
-
+CORE_ETFS = [
+    {"ticker": "VOO", "company": "Vanguard S&P 500 ETF", "sector": "Index / ETF"},
+    {"ticker": "SPY", "company": "SPDR S&P 500 ETF Trust", "sector": "Index / ETF"},
+    {"ticker": "QQQ", "company": "Invesco QQQ Trust (Nasdaq 100)", "sector": "Index / ETF"},
+    {"ticker": "QQQM", "company": "Invesco NASDAQ 100 ETF", "sector": "Index / ETF"},
+    {"ticker": "SCHD", "company": "Schwab US Dividend Equity ETF", "sector": "Index / ETF"},
+    {"ticker": "SOXX", "company": "iShares Semiconductor ETF", "sector": "Index / ETF"},
+    {"ticker": "VTI", "company": "Vanguard Total Stock Market ETF", "sector": "Index / ETF"},
+]
 
 def get_target_universe() -> pd.DataFrame:
     init_db()
