@@ -10,6 +10,8 @@ from database import (
     load_history,
     load_latest_snapshot,
     is_postgres,
+    get_db_status,
+    reset_pg_check,
     load_portfolio_holdings,
     save_portfolio_holdings,
     load_portfolio_settings,
@@ -272,8 +274,19 @@ with tab3:
 
     # 저장소 상태 안내 + 백업/복원
     storage_col1, storage_col2 = st.columns([3, 1])
-    if is_postgres():
+    db_kind, pg_err = get_db_status()
+    if db_kind == "postgres":
         storage_col1.success("🗄️ **영구 저장 DB(PostgreSQL) 연결됨** — 종목·수량·평단가·공식 설정이 자동 저장되며 페이지 업데이트 후에도 유지됩니다.")
+    elif pg_err:
+        storage_col1.warning(
+            f"⚠️ **PostgreSQL 연결 실패로 SQLite 폴백 모드 동작 중** (`{pg_err}`)\n\n"
+            "Streamlit Cloud에서 Supabase 사용 시 Direct(`db.*.supabase.co:5432`)는 IPv6 전용이라 연결이 차단될 수 있습니다. "
+            "Supabase 대시보드에서 **Session/Transaction Pooler URL (`aws-0-...pooler.supabase.com:6543` 또는 `5432`)**을 Secrets의 `DATABASE_URL`에 입력해 주세요."
+        )
+        if storage_col1.button("🔄 PostgreSQL 재연결 시도"):
+            reset_pg_check()
+            init_db()
+            st.rerun()
     else:
         storage_col1.info("💾 **로컬 DB(SQLite) 자동 저장 활성** — 새로고침 시 유지됩니다. (Streamlit Cloud 재배포 시에도 영구 보존하려면 Secrets에 `DATABASE_URL`을 설정하세요.)")
 

@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import sqlite3
 from datetime import datetime
@@ -6,6 +7,23 @@ import pandas as pd
 import streamlit as st
 
 DB_PATH = os.getenv("DB_PATH", "stock_analysis.db")
+
+_PG_CHECKED = False
+_PG_AVAILABLE = False
+_PG_ERROR: str | None = None
+
+
+def _sanitize_db_error(err: Exception) -> str:
+    msg = str(err)
+    # 자격 증명(user:pass@) 노출 방지
+    msg = re.sub(r"(postgres(?:ql)?://)([^/@\s]+@)", r"\1***@", msg)
+    return msg
+
+
+def _normalize_pg_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql://", 1)
+    return url
 
 
 def _get_database_url() -> str:
@@ -17,18 +35,53 @@ def _get_database_url() -> str:
     return os.getenv("DATABASE_URL", "").strip().strip('"').strip("'")
 
 
+def _connect_pg_raw(url: str):
+    import psycopg2
+    url = _normalize_pg_url(url)
+    kwargs = {"connect_timeout": 5}
+    if "sslmode=" not in url and "localhost" not in url and "127.0.0.1" not in url:
+        kwargs["sslmode"] = "require"
+    return psycopg2.connect(url, **kwargs)
+
+
+def reset_pg_check():
+    global _PG_CHECKED, _PG_AVAILABLE, _PG_ERROR
+    _PG_CHECKED = False
+    _PG_AVAILABLE = False
+    _PG_ERROR = None
+
+
 def is_postgres() -> bool:
+    global _PG_CHECKED, _PG_AVAILABLE, _PG_ERROR
     url = _get_database_url()
-    return url.startswith("postgres://") or url.startswith("postgresql://")
+    if not (url.startswith("postgres://") or url.startswith("postgresql://")):
+        return False
+
+    if not _PG_CHECKED:
+        _PG_CHECKED = True
+        try:
+            conn = _connect_pg_raw(url)
+            conn.close()
+            _PG_AVAILABLE = True
+            _PG_ERROR = None
+        except Exception as e:
+            _PG_AVAILABLE = False
+            _PG_ERROR = _sanitize_db_error(e)
+            print(f"[PostgreSQL 연결 실패 -> SQLite 폴백] {_PG_ERROR}", flush=True)
+
+    return _PG_AVAILABLE
+
+
+def get_db_status() -> tuple[str, str | None]:
+    """('postgres'|'sqlite', pg_error_if_fallback) 반환."""
+    if is_postgres():
+        return "postgres", None
+    return "sqlite", _PG_ERROR
 
 
 def get_conn():
     if is_postgres():
-        import psycopg2
-        url = _get_database_url()
-        if url.startswith("postgres://"):
-            url = url.replace("postgres://", "postgresql://", 1)
-        return psycopg2.connect(url)
+        return _connect_pg_raw(_get_database_url())
     return sqlite3.connect(DB_PATH, check_same_thread=False)
 
 
