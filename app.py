@@ -1,4 +1,3 @@
-from backtester import run_portfolio_backtest
 import os
 import streamlit as st
 import pandas as pd
@@ -7,6 +6,7 @@ import plotly.express as px
 from database import init_db, load_history, load_latest_snapshot
 from collector import get_target_universe, sync_sp500_universe, run_ai_pipeline_once
 from notifier import notify_from_dataframe
+from backtester import run_portfolio_backtest
 
 init_db()
 st.set_page_config(page_title="AI 주식 500+ Owner's Earnings 리서치", page_icon="🤖", layout="wide")
@@ -15,7 +15,7 @@ universe_df = get_target_universe()
 
 st.title("🤖 AI 주식 500+ Owner's Earnings 펀더멘털 리서치")
 st.caption(
-    f"현재 커버리지: 총 **{len(universe_df)}개 종목** (S&P 500 + 주요 플랫폼/반도체) | "
+    f"현재 커버리지: 총 **{len(universe_df)}개 종목** (S&P 500 + 주요 플랫폼/반도체/ETF) | "
     "SBC 차감 Owner's Earnings DCF · GAAP OPM 분리 · Bear/Base/Bull 시나리오 자동 산출"
 )
 
@@ -83,7 +83,7 @@ with st.sidebar:
         except Exception as e:
             st.exception(e)
 
-    # 📲 사이드바 텔레그램 알림 센터 (with st.sidebar 블록 내부에 깔끔히 배치)
+    # 📲 사이드바 텔레그램 알림 센터
     st.divider()
     st.subheader("📲 텔레그램 알림 센터")
     tg_min_score = st.number_input("알림 최소 AI 스코어", min_value=50, max_value=95, value=80, step=5)
@@ -221,27 +221,24 @@ with tab2:
         st.dataframe(filtered_df[existing_show_cols], use_container_width=True, hide_index=True)
 
 with tab3:
-    st.markdown("---")
     st.subheader("💼 내 실제 계좌 리밸런싱 & 비중 자동 조정 시뮬레이터")
-    st.caption("현재 보유 수량과 평단가를 표에 직접 입력하면, AI 스코어·안전마진 기반 목표 비중 달성을 위한 매수/매도 주수를 계산합니다.")
+    st.caption("현재 보유 수량과 평단가를 표에 직접 입력하면, 지수 ETF 비율과 10년 지속가능 ROE·안전마진을 반영한 목표 비중 및 매수/매도 주수를 계산합니다.")
 
     df = load_latest_snapshot()
-    # 전체 유니버스(500+)에서 티커 선택 가능하도록 변경
     all_universe_tickers = sorted(universe_df["ticker"].dropna().unique().tolist())
     analyzed_tickers = set(df["ticker"].dropna().unique().tolist()) if not df.empty else set()
 
-    default_tickers = [t for t in ["GOOGL", "NFLX", "APP", "TMUS"] if t in all_universe_tickers]
+    default_tickers = [t for t in ["VOO", "QQQ", "GOOGL", "NFLX"] if t in all_universe_tickers]
     if not default_tickers and all_universe_tickers:
         default_tickers = all_universe_tickers[:3]
 
     selected_watchlist = st.multiselect(
-        "보유 중이거나 편입할 종목 티커를 선택하세요 (S&P 500 전체 선택 가능):",
+        "보유 중이거나 편입할 종목 티커를 선택하세요 (S&P 500 + ETF 선택 가능):",
         options=all_universe_tickers,
         default=default_tickers
     )
 
     if selected_watchlist:
-        # 아직 AI 분석이 안 된 종목이 있는지 체크
         missing_tickers = [t for t in selected_watchlist if t not in analyzed_tickers]
 
         if missing_tickers:
@@ -252,11 +249,11 @@ with tab3:
                     st.success("✅ 분석 완료! 리밸런싱 표를 불러옵니다.")
                     st.rerun()
 
-        # 이미 분석 완료된 종목들로 리밸런싱 시뮬레이터 표시
         ready_tickers = [t for t in selected_watchlist if t in analyzed_tickers]
         if ready_tickers:
+            needed_cols = ["ticker", "company", "sector", "close_price", "base_target", "upside_pct", "score", "gaap_opm", "oe_yield", "net_debt_ebitda"]
             base_watch = df[df["ticker"].isin(ready_tickers)][
-                [c for c in ["ticker", "company", "close_price", "base_target", "upside_pct", "score", "sector", "gaap_opm", "oe_yield", "net_debt_ebitda"] if c in df.columns]
+                [c for c in needed_cols if c in df.columns]
             ].copy()
 
             input_df = pd.DataFrame({
@@ -288,55 +285,6 @@ with tab3:
                 step=500
             )
 
-            reb_df = pd.merge(
-                edited_df,
-                base_watch[["ticker", "base_target", "upside_pct", "score","sector", "gaap_opm", "oe_yield", "net_debt_ebitda"]],
-                left_on="티커",
-                right_on="ticker"
-            )
-
-            reb_df["현재평가액($)"] = (reb_df["현재가($)"] * reb_df["보유수량(주)"]).round(2)
-            reb_df["현재수익률(%)"] = reb_df.apply(
-                lambda r: ((r["현재가($)"] - r["내_평단가($)"]) / r["내_평단가($)"] * 100) if r["내_평단가($)"] > 0 and r["보유수량(주)"] > 0 else 0.0,
-                axis=1
-            ).round(2)
-
-            total_stock_value = reb_df["현재평가액($)"].sum()
-            total_portfolio_value = total_stock_value + extra_cash
-
-            if ready_tickers:
-            # 1) base_watch와 pd.merge에 sector, gaap_opm, oe_yield, net_debt_ebitda 포함
-            needed_cols = ["ticker", "company", "sector", "close_price", "base_target", "upside_pct", "score", "gaap_opm", "oe_yield", "net_debt_ebitda"]
-            base_watch = df[df["ticker"].isin(ready_tickers)][
-                [c for c in needed_cols if c in df.columns]
-            ].copy()
-
-            input_df = pd.DataFrame({
-                "티커": base_watch["ticker"].values,
-                "종목명": base_watch["company"].values,
-                "현재가($)": base_watch["close_price"].astype(float).round(2).values,
-                "보유수량(주)": [10] * len(base_watch),
-                "내_평단가($)": base_watch["close_price"].astype(float).round(2).values,
-            })
-
-            edited_df = st.data_editor(
-                input_df,
-                column_config={
-                    "티커": st.column_config.TextColumn(disabled=True),
-                    "종목명": st.column_config.TextColumn(disabled=True),
-                    "현재가($)": st.column_config.NumberColumn(disabled=True, format="$%.2f"),
-                    "보유수량(주)": st.column_config.NumberColumn(min_value=0, step=1, format="%d주"),
-                    "내_평단가($)": st.column_config.NumberColumn(min_value=0.0, step=0.5, format="$%.2f"),
-                },
-                use_container_width=True,
-                hide_index=True
-            )
-
-            extra_cash = st.number_input(
-                "추가 투입할 현금 (USD $, 기존 보유분만으로 비중 조절 시 0 입력):",
-                min_value=0, max_value=10000000, value=2000, step=500
-            )
-
             merge_cols = [c for c in ["ticker", "sector", "base_target", "upside_pct", "score", "gaap_opm", "oe_yield", "net_debt_ebitda"] if c in base_watch.columns]
             reb_df = pd.merge(edited_df, base_watch[merge_cols], left_on="티커", right_on="ticker")
 
@@ -353,7 +301,7 @@ with tab3:
                 (reb_df["현재평가액($)"] / total_stock_value * 100).round(2) if total_stock_value > 0 else 0.0
             )
 
-            # ✅ [여기가 새로 추가된 ETF 비율 + 10년 지속가능 ROE(퀄리티) 슬라이더 계산부!]
+            # 코어(ETF) vs 위성(개별주) & 10년 지속가능 ROE(퀄리티) 성향 슬라이더
             has_etf = (reb_df["sector"] == "Index / ETF").any() if "sector" in reb_df.columns else False
             has_stock = (reb_df["sector"] != "Index / ETF").any() if "sector" in reb_df.columns else True
 
@@ -394,9 +342,9 @@ with tab3:
 
                 reb_df.loc[~is_etf, "추정지속ROE(%)"] = est_roe.round(1)
                 reb_df.loc[~is_etf, "AI목표비중(%)"] = (hybrid_w / hybrid_w.sum() * stock_target_ratio).round(2)
-            # ✅ [여기까지]
 
-            reb_df["목표평가액($)"] = (total_portfolio_value * reb_df["AI목표비중(%)"] / 100).round(2)            reb_df["조정금액($)"] = (reb_df["목표평가액($)"] - reb_df["현재평가액($)"]).round(2)
+            reb_df["목표평가액($)"] = (total_portfolio_value * reb_df["AI목표비중(%)"] / 100).round(2)
+            reb_df["조정금액($)"] = (reb_df["목표평가액($)"] - reb_df["현재평가액($)"]).round(2)
             reb_df["주문수량(주)"] = reb_df.apply(
                 lambda r: round(r["조정금액($)"] / r["현재가($)"], 1) if r["현재가($)"] > 0 else 0.0,
                 axis=1
@@ -414,13 +362,15 @@ with tab3:
 
             result_cols = [
                 "티커", "현재평가액($)", "현재수익률(%)", "현재비중(%)",
-                "AI목표비중(%)", "조정금액($)", "주문수량(주)", "score", "upside_pct"
+                "AI목표비중(%)", "조정금액($)", "주문수량(주)", "추정지속ROE(%)", "score", "upside_pct"
             ]
+            existing_result_cols = [c for c in result_cols if c in reb_df.columns]
             st.dataframe(
-                reb_df[result_cols].sort_values(by="AI목표비중(%)", ascending=False),
+                reb_df[existing_result_cols].sort_values(by="AI목표비중(%)", ascending=False),
                 use_container_width=True,
                 hide_index=True
             )
+
             st.markdown("---")
             st.subheader("📈 포트폴리오 백테스팅 & 리스크 진단 (vs S&P 500)")
             st.caption("AI 추천 목표 비중으로 과거 1년/3년간 운용했을 때의 누적 수익률 곡선, 최대낙폭(MDD), 샤프 지수 및 섹터 편중도를 진단합니다.")
@@ -436,7 +386,6 @@ with tab3:
                     if "error" in bt_res:
                         st.error(bt_res["error"])
                     else:
-                        # 1) 핵심 리스크 성과 카드 4개
                         r1, r2, r3, r4 = st.columns(4)
                         r1.metric(
                             "연환산 수익률 (CAGR)",
@@ -452,7 +401,6 @@ with tab3:
                         r3.metric("샤프 지수 (Sharpe)", f"{bt_res['sharpe_ratio']:.2f}")
                         r4.metric("연환산 변동성", f"{bt_res['ann_vol']:.2f}%")
 
-                        # 2) 누적 수익률 곡선 & 섹터 편중도 차트 나란히 배치
                         chart_c1, chart_c2 = st.columns([3, 2])
 
                         with chart_c1:
@@ -475,7 +423,6 @@ with tab3:
                             st.plotly_chart(fig_perf, use_container_width=True)
 
                         with chart_c2:
-                            # 섹터 편중도 도넛 차트
                             sector_alloc = reb_df.groupby("sector")["AI목표비중(%)"].sum().reset_index()
                             fig_pie = px.pie(
                                 sector_alloc,
@@ -487,7 +434,6 @@ with tab3:
                             fig_pie.update_layout(height=400)
                             st.plotly_chart(fig_pie, use_container_width=True)
 
-                            # 특정 섹터 50% 초과 시 리스크 경고
                             max_sec = sector_alloc.sort_values(by="AI목표비중(%)", ascending=False).iloc[0]
                             if max_sec["sector"] != "Index / ETF" and max_sec["AI목표비중(%)"] > 50:
                                 st.warning(f"⚠️ **섹터 쏠림 주의:** 개별 섹터(**{max_sec['sector']}**) 비중이 **{max_sec['AI목표비중(%)']:.1f}%**로 과도하게 집중되어 있습니다.")
