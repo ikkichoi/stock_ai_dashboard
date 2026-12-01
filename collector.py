@@ -517,9 +517,11 @@ def run_ai_pipeline_once(
         sector = row["sector"]
 
         if ticker in CORE_ETF_TICKERS or sector == "Index / ETF":
-            price = fetch_current_price(ticker)
+            if progress_callback:
+                progress_callback(idx - 1, total, f"📊 [{idx}/{total}] {company} ({ticker}) 코어 ETF 시세 반영 중...")
+            price, _, _ = _fetch_real_price_and_mcap(ticker)
             if price and price > 0:
-                save_analysis_result({           # 기존 코드의 DB 저장 함수명
+                insert_analysis({
                     "company": company,
                     "ticker": ticker,
                     "sector": "Index / ETF",
@@ -532,9 +534,10 @@ def run_ai_pipeline_once(
                     "opinion": "코어 ETF (Core)",
                     "valuation_metric": "코어-위성 비중 배분 대상",
                     "summary": "포트폴리오 변동성 완충용 지수 추종 코어 ETF",
-                    "reasoning": "개별 기업 DCF 평가 대신 3번 탭에서 사용자가 설정한 ETF:개별주 목표 비중에 따라 배분됩니다."
+                    "reasoning": "개별 기업 DCF 평가 대신 3번 탭에서 사용자가 설정한 ETF:개별주 목표 비중에 따라 배분됩니다.",
+                    "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 })
-                processed_count += 1
+                saved_count += 1
             continue
         if progress_callback:
             progress_callback(idx - 1, total, f"🤖 [{idx}/{total}] {company} ({ticker}) SEC TTM 공시 & 시세 추출 중...")
