@@ -1,3 +1,4 @@
+from optimizer import load_learned_weights, run_self_learning_optimization
 import os
 import json
 import numpy as np
@@ -449,7 +450,10 @@ with tab3:
                 (reb_df["현재평가액($)"] / total_stock_value * 100).round(2) if total_stock_value > 0 else 0.0
             )
 
-            # 코어(ETF) vs 위성(개별주) & 10년 지속가능 ROE(퀄리티) 성향 슬라이더
+            # DB에서 AI가 학습한 최신 전역 공식 계수 로드
+            learned_w = load_learned_weights()
+
+            # 코어(ETF) vs 위성(개별주) & 10년 지속가능 ROE(퀄리티) 성향 슬라이더 (1회만 생성)
             has_etf = (reb_df["sector"] == "Index / ETF").any() if "sector" in reb_df.columns else False
             has_stock = (reb_df["sector"] != "Index / ETF").any() if "sector" in reb_df.columns else True
 
@@ -465,14 +469,11 @@ with tab3:
             else:
                 etf_target_ratio = 0
 
-            if has_stock:
-                quality_tilt = col_s2.slider(
-                    "💎 개별주 성향 (0=안전마진 중심 ↔ 100=10년 지속ROE·퀄리티 중심):",
-                    0, 100, int(st.session_state["saved_quality_tilt"]), 10,
-                    key=f"qual_slider_{ver}",
-                )
-            else:
-                quality_tilt = st.session_state["saved_quality_tilt"]
+            quality_tilt = col_s2.slider(
+                "💎 개별주 성향 (0=안전마진 중심 ↔ 100=10년 지속ROE·퀄리티 중심):",
+                0, 100, int(st.session_state["saved_quality_tilt"]), 10,
+                key=f"qual_slider_{ver}",
+            ) if has_stock else 50
 
             # 학습 공식 적용 토글 & 미학습 종목 일괄 학습 버튼
             f_col1, f_col2 = st.columns([2, 1])
@@ -519,6 +520,7 @@ with tab3:
                     "use_learned_formula": st.session_state["saved_use_learned"],
                 }, "default")
 
+            # 목표 비중 산출 (전역 학습 계수 learned_w + 종목별 차트 학습 공식 통합 적용)
             stock_target_ratio = 100 - etf_target_ratio
             is_etf = (reb_df["sector"] == "Index / ETF") if "sector" in reb_df.columns else pd.Series([False] * len(reb_df))
             reb_df["AI목표비중(%)"] = 0.0
@@ -531,17 +533,17 @@ with tab3:
 
             if (~is_etf).any() and stock_target_ratio > 0:
                 sub = reb_df.loc[~is_etf].copy()
-                opm_part = sub["gaap_opm"].fillna(15.0).clip(lower=0.0, upper=50.0) * 0.65 if "gaap_opm" in sub.columns else 10.0
-                oe_part = sub["oe_yield"].fillna(4.0).clip(lower=0.0, upper=15.0) * 1.2 if "oe_yield" in sub.columns else 5.0
+                opm_part = sub["gaap_opm"].fillna(15.0).clip(lower=0.0, upper=50.0) * learned_w["opm_w"] if "gaap_opm" in sub.columns else 10.0
+                oe_part = sub["oe_yield"].fillna(4.0).clip(lower=0.0, upper=15.0) * learned_w["oe_w"] if "oe_yield" in sub.columns else 5.0
                 est_roe = (opm_part + oe_part).clip(upper=35.0)
 
                 if "net_debt_ebitda" in sub.columns:
-                    est_roe = est_roe.where(~(sub["net_debt_ebitda"].fillna(0) > 2.5), est_roe * 0.8)
+                    est_roe = est_roe.where(~(sub["net_debt_ebitda"].fillna(0) > 2.5), est_roe * learned_w["debt_pen"])
 
                 val_score = sub["upside_pct"].clip(lower=2.0)
                 qual_score = est_roe * ((sub["score"] / 100.0) ** 2) * 1.5
                 w_q = quality_tilt / 100.0
-                baseline_hybrid_w = ((sub["score"] / 100.0) ** 1.5) * ((1 - w_q) * val_score + w_q * qual_score)
+                baseline_hybrid_w = ((sub["score"] / 100.0) ** learned_w["alpha"]) * ((1 - w_q) * val_score + w_q * qual_score)
 
                 final_merits = []
                 formula_labels = []
@@ -552,11 +554,11 @@ with tab3:
                         l_meta = learned_formulas[tk]
                         m_val = score_stock_with_learned_formula(srow, l_meta, quality_tilt=quality_tilt)
                         final_merits.append(m_val)
-                        formula_labels.append("🧠 학습공식")
+                        formula_labels.append("🧠 차트학습공식")
                         corr_values.append(l_meta.get("learned_corr"))
                     else:
                         final_merits.append(float(baseline_hybrid_w.loc[idx_s]))
-                        formula_labels.append("기본공식")
+                        formula_labels.append(f"전역공식(α={learned_w['alpha']})")
                         corr_values.append(np.nan)
 
                 merit_series = pd.Series(final_merits, index=sub.index).clip(lower=1.0)
@@ -659,6 +661,24 @@ with tab3:
                             max_sec = sector_alloc.sort_values(by="AI목표비중(%)", ascending=False).iloc[0]
                             if max_sec["sector"] != "Index / ETF" and max_sec["AI목표비중(%)"] > 50:
                                 st.warning(f"⚠️ **섹터 쏠림 주의:** 개별 섹터(**{max_sec['sector']}**) 비중이 **{max_sec['AI목표비중(%)']:.1f}%**로 과도하게 집중되어 있습니다.")
+
+            st.markdown("---")
+            st.subheader("🧠 AI 공식 자가 학습 & 계수 자동 진화 엔진")
+            st.caption(f"현재 적용 계수: α={learned_w['alpha']} | OPM가중={learned_w['opm_w']} | OE가중={learned_w['oe_w']} | 부채보정={learned_w['debt_pen']} (업데이트: {learned_w['updated_at']})")
+
+            if st.button("🔄 누적 DB 데이터로 공식 계수 재학습 실행", use_container_width=True):
+                with st.spinner("과거 예측 기록과 현재 주가를 대조해 최적 계수를 학습 중입니다..."):
+                    opt_res = run_self_learning_optimization(min_samples=3)
+                    if opt_res["status"] == "error":
+                        st.warning(opt_res["message"])
+                    else:
+                        w = opt_res["weights"]
+                        st.success(
+                            f"✅ 학습 완료! (샘플 {w['sample_size']}건) | "
+                            f"가중 적중률: {w['hit_rate_before']}% → **{w['hit_rate_after']}%** | "
+                            f"가중 수익률: {w['ret_before']:+.2f}% → **{w['ret_after']:+.2f}%**"
+                        )
+                        st.rerun()
 
 with tab4:
     st.subheader("🧠 개별주 과거 차트 상관관계 기반 공식 학습 · 개선")
