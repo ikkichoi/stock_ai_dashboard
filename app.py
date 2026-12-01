@@ -256,7 +256,7 @@ with tab3:
         ready_tickers = [t for t in selected_watchlist if t in analyzed_tickers]
         if ready_tickers:
             base_watch = df[df["ticker"].isin(ready_tickers)][
-                [c for c in ["ticker", "company", "close_price", "base_target", "upside_pct", "score"] if c in df.columns]
+                [c for c in ["ticker", "company", "close_price", "base_target", "upside_pct", "score", "sector", "gaap_opm", "oe_yield", "net_debt_ebitda"] if c in df.columns]
             ].copy()
 
             input_df = pd.DataFrame({
@@ -290,10 +290,55 @@ with tab3:
 
             reb_df = pd.merge(
                 edited_df,
-                base_watch[["ticker", "base_target", "upside_pct", "score"]],
+                base_watch[["ticker", "base_target", "upside_pct", "score","sector", "gaap_opm", "oe_yield", "net_debt_ebitda"]],
                 left_on="티커",
                 right_on="ticker"
             )
+
+            reb_df["현재평가액($)"] = (reb_df["현재가($)"] * reb_df["보유수량(주)"]).round(2)
+            reb_df["현재수익률(%)"] = reb_df.apply(
+                lambda r: ((r["현재가($)"] - r["내_평단가($)"]) / r["내_평단가($)"] * 100) if r["내_평단가($)"] > 0 and r["보유수량(주)"] > 0 else 0.0,
+                axis=1
+            ).round(2)
+
+            total_stock_value = reb_df["현재평가액($)"].sum()
+            total_portfolio_value = total_stock_value + extra_cash
+
+            if ready_tickers:
+            # 1) base_watch와 pd.merge에 sector, gaap_opm, oe_yield, net_debt_ebitda 포함
+            needed_cols = ["ticker", "company", "sector", "close_price", "base_target", "upside_pct", "score", "gaap_opm", "oe_yield", "net_debt_ebitda"]
+            base_watch = df[df["ticker"].isin(ready_tickers)][
+                [c for c in needed_cols if c in df.columns]
+            ].copy()
+
+            input_df = pd.DataFrame({
+                "티커": base_watch["ticker"].values,
+                "종목명": base_watch["company"].values,
+                "현재가($)": base_watch["close_price"].astype(float).round(2).values,
+                "보유수량(주)": [10] * len(base_watch),
+                "내_평단가($)": base_watch["close_price"].astype(float).round(2).values,
+            })
+
+            edited_df = st.data_editor(
+                input_df,
+                column_config={
+                    "티커": st.column_config.TextColumn(disabled=True),
+                    "종목명": st.column_config.TextColumn(disabled=True),
+                    "현재가($)": st.column_config.NumberColumn(disabled=True, format="$%.2f"),
+                    "보유수량(주)": st.column_config.NumberColumn(min_value=0, step=1, format="%d주"),
+                    "내_평단가($)": st.column_config.NumberColumn(min_value=0.0, step=0.5, format="$%.2f"),
+                },
+                use_container_width=True,
+                hide_index=True
+            )
+
+            extra_cash = st.number_input(
+                "추가 투입할 현금 (USD $, 기존 보유분만으로 비중 조절 시 0 입력):",
+                min_value=0, max_value=10000000, value=2000, step=500
+            )
+
+            merge_cols = [c for c in ["ticker", "sector", "base_target", "upside_pct", "score", "gaap_opm", "oe_yield", "net_debt_ebitda"] if c in base_watch.columns]
+            reb_df = pd.merge(edited_df, base_watch[merge_cols], left_on="티커", right_on="ticker")
 
             reb_df["현재평가액($)"] = (reb_df["현재가($)"] * reb_df["보유수량(주)"]).round(2)
             reb_df["현재수익률(%)"] = reb_df.apply(
@@ -308,11 +353,50 @@ with tab3:
                 (reb_df["현재평가액($)"] / total_stock_value * 100).round(2) if total_stock_value > 0 else 0.0
             )
 
-            reb_df["raw_weight"] = ((reb_df["score"] / 100.0) ** 2) * reb_df["upside_pct"].clip(lower=1.0)
-            reb_df["AI목표비중(%)"] = (reb_df["raw_weight"] / reb_df["raw_weight"].sum() * 100).round(2)
+            # ✅ [여기가 새로 추가된 ETF 비율 + 10년 지속가능 ROE(퀄리티) 슬라이더 계산부!]
+            has_etf = (reb_df["sector"] == "Index / ETF").any() if "sector" in reb_df.columns else False
+            has_stock = (reb_df["sector"] != "Index / ETF").any() if "sector" in reb_df.columns else True
 
-            reb_df["목표평가액($)"] = (total_portfolio_value * reb_df["AI목표비중(%)"] / 100).round(2)
-            reb_df["조정금액($)"] = (reb_df["목표평가액($)"] - reb_df["현재평가액($)"]).round(2)
+            col_s1, col_s2 = st.columns(2)
+            if has_etf and has_stock:
+                etf_target_ratio = col_s1.slider("🛡️ 코어(지수 ETF) 목표 비중 (%):", 0, 100, 50, 5)
+            elif has_etf:
+                etf_target_ratio = 100
+            else:
+                etf_target_ratio = 0
+
+            quality_tilt = col_s2.slider(
+                "💎 개별주 성향 (0=안전마진 중심 ↔ 100=10년 지속ROE·퀄리티 중심):",
+                0, 100, 60, 10
+            ) if has_stock else 50
+
+            stock_target_ratio = 100 - etf_target_ratio
+            is_etf = (reb_df["sector"] == "Index / ETF") if "sector" in reb_df.columns else pd.Series([False] * len(reb_df))
+            reb_df["AI목표비중(%)"] = 0.0
+            reb_df["추정지속ROE(%)"] = 0.0
+
+            if is_etf.any() and etf_target_ratio > 0:
+                reb_df.loc[is_etf, "AI목표비중(%)"] = round(etf_target_ratio / is_etf.sum(), 2)
+
+            if (~is_etf).any() and stock_target_ratio > 0:
+                sub = reb_df.loc[~is_etf].copy()
+                opm_part = sub["gaap_opm"].fillna(15.0).clip(lower=0.0, upper=50.0) * 0.65 if "gaap_opm" in sub.columns else 10.0
+                oe_part = sub["oe_yield"].fillna(4.0).clip(lower=0.0, upper=15.0) * 1.2 if "oe_yield" in sub.columns else 5.0
+                est_roe = (opm_part + oe_part).clip(upper=35.0)
+
+                if "net_debt_ebitda" in sub.columns:
+                    est_roe = est_roe.where(~(sub["net_debt_ebitda"].fillna(0) > 2.5), est_roe * 0.8)
+
+                val_score = sub["upside_pct"].clip(lower=2.0)
+                qual_score = est_roe * ((sub["score"] / 100.0) ** 2) * 1.5
+                w_q = quality_tilt / 100.0
+                hybrid_w = ((sub["score"] / 100.0) ** 1.5) * ((1 - w_q) * val_score + w_q * qual_score)
+
+                reb_df.loc[~is_etf, "추정지속ROE(%)"] = est_roe.round(1)
+                reb_df.loc[~is_etf, "AI목표비중(%)"] = (hybrid_w / hybrid_w.sum() * stock_target_ratio).round(2)
+            # ✅ [여기까지]
+
+            reb_df["목표평가액($)"] = (total_portfolio_value * reb_df["AI목표비중(%)"] / 100).round(2)            reb_df["조정금액($)"] = (reb_df["목표평가액($)"] - reb_df["현재평가액($)"]).round(2)
             reb_df["주문수량(주)"] = reb_df.apply(
                 lambda r: round(r["조정금액($)"] / r["현재가($)"], 1) if r["현재가($)"] > 0 else 0.0,
                 axis=1
