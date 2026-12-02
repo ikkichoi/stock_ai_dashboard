@@ -1,3 +1,4 @@
+from pdf_reporter import generate_investment_memo_pdf
 from optimizer import load_learned_weights, run_self_learning_optimization
 import os
 import json
@@ -148,33 +149,20 @@ with tab1:
             f"💡 **[{selected_company} ({target_ticker}) | GICS: {target_sector_label}]**의 분석 기록이 아직 없습니다.\n\n"
             f"왼쪽 사이드바에서 **'⚡ {selected_company} 즉시 심층 분석'** 버튼을 누르시면 SBC 차감 Owner's Earnings와 목표주가가 즉시 산출됩니다."
         )
-    else:
+    else:    
         latest = history_df.iloc[0]
-        st.subheader(f"📌 {selected_company} ({latest['ticker']}) — GICS: {latest['sector']}")
+        head_c1, head_c2 = st.columns([3, 1])
+        head_c1.subheader(f"📌 {selected_company} ({latest['ticker']}) — GICS: {latest['sector']}")
 
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("최근 종가", f"{latest['close_price']:,.2f}")
-        c2.metric("AI 투자 스코어", f"{latest['score']} / 100")
-        c3.metric("투자의견", latest["opinion"])
-        upside = latest.get("upside_pct")
-        c4.metric("Base 안전마진(괴리율)", f"{upside:+.1f}%" if pd.notna(upside) else "N/A")
-        c5.metric("업데이트 시각", str(latest["updated_at"])[:16])
-
-        st.markdown("#### 📐 재무 팩트 & Owner's Earnings (SBC 차감)")
-        m1, m2, m3, m4, m5, m6 = st.columns(6)
-        m1.metric("시가총액", latest.get("market_cap") or "N/A")
-        m2.metric("GAAP OPM", f"{latest['gaap_opm']:.1f}%" if pd.notna(latest.get("gaap_opm")) else "N/A")
-        m3.metric("FCF Yield", f"{latest['fcf_yield']:.1f}%" if pd.notna(latest.get("fcf_yield")) else "N/A")
-        m4.metric("OE Yield (FCF-SBC)", f"{latest['oe_yield']:.1f}%" if pd.notna(latest.get("oe_yield")) else "N/A")
-        m5.metric("EV/EBITDA", f"{latest['ev_ebitda']:.1f}x" if pd.notna(latest.get("ev_ebitda")) else "N/A")
-        m6.metric("순부채/EBITDA", f"{latest['net_debt_ebitda']:.2f}x" if pd.notna(latest.get("net_debt_ebitda")) else "N/A")
-
-        st.markdown("#### 🎯 12개월 적정주가 시나리오 (Bear / Base / Bull)")
-        t1, t2, t3 = st.columns(3)
-        t1.metric("🐻 Bear 시나리오", f"{latest['bear_target']:,.2f}" if pd.notna(latest.get("bear_target")) else "N/A")
-        t2.metric("🎯 Base 기본가치", f"{latest['base_target']:,.2f}" if pd.notna(latest.get("base_target")) else "N/A")
-        t3.metric("🐂 Bull 시나리오", f"{latest['bull_target']:,.2f}" if pd.notna(latest.get("bull_target")) else "N/A")
-
+        pdf_bytes = generate_investment_memo_pdf(selected_company, latest)
+        head_c2.download_button(
+         label="📄 기관급 PDF 메모 다운로드",
+         data=pdf_bytes,
+         file_name=f"{latest['ticker']}_Investment_Memo.pdf",
+         mime="application/pdf",
+         type="primary",
+         use_container_width=True,
+        )
         with st.container(border=True):
             st.markdown(f"**⚖️ 주 평가법 & 멀티플:** `{latest.get('valuation_metric', 'N/A')}`")
             if latest.get("dcf_assumptions"):
