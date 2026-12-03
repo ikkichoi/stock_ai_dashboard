@@ -1,6 +1,5 @@
 from notifier import notify_from_dataframe, send_telegram_pdf
 from pdf_reporter import generate_investment_memo_pdf, generate_portfolio_report_pdf
-from pdf_reporter import generate_investment_memo_pdf
 from optimizer import load_learned_weights, run_self_learning_optimization
 import os
 import json

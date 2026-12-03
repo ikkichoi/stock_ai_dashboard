@@ -117,6 +117,7 @@ def notify_top_undervalued_stocks(min_score: int = 80, min_upside: float = 15.0)
 
 if __name__ == "__main__":
     notify_top_undervalued_stocks()
+    
 def send_telegram_pdf(
     pdf_bytes: bytes,
     filename: str,
@@ -126,6 +127,7 @@ def send_telegram_pdf(
 ) -> tuple[bool, str]:
     """생성된 PDF 바이트를 텔레그램 채팅방으로 문서(Document) 첨부 발송합니다."""
     import requests
+    import os
 
     token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
     cid = (chat_id or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
