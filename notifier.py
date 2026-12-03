@@ -117,3 +117,30 @@ def notify_top_undervalued_stocks(min_score: int = 80, min_upside: float = 15.0)
 
 if __name__ == "__main__":
     notify_top_undervalued_stocks()
+def send_telegram_pdf(
+    pdf_bytes: bytes,
+    filename: str,
+    caption: str = "",
+    bot_token: str = "",
+    chat_id: str = "",
+) -> tuple[bool, str]:
+    """생성된 PDF 바이트를 텔레그램 채팅방으로 문서(Document) 첨부 발송합니다."""
+    import requests
+
+    token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
+    cid = (chat_id or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
+
+    if not token or not cid:
+        return False, "TELEGRAM_BOT_TOKEN 또는 TELEGRAM_CHAT_ID가 설정되지 않았습니다."
+
+    url = f"https://api.telegram.org/bot{token}/sendDocument"
+    files = {"document": (filename, pdf_bytes, "application/pdf")}
+    data = {"chat_id": cid, "caption": caption}
+
+    try:
+        resp = requests.post(url, data=data, files=files, timeout=20)
+        if resp.status_code == 200:
+            return True, "발송 성공"
+        return False, f"HTTP {resp.status_code}: {resp.text}"
+    except Exception as e:
+        return False, str(e)

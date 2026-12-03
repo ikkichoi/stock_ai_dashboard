@@ -284,3 +284,170 @@ def generate_investment_memo_pdf(company: str, row: pd.Series) -> bytes:
     pdf_bytes = buffer.getvalue()
     buffer.close()
     return pdf_bytes
+def generate_portfolio_report_pdf(
+    reb_df: pd.DataFrame,
+    total_stock_value: float,
+    total_portfolio_value: float,
+    extra_cash: float,
+    weighted_upside: float,
+    etf_ratio: int,
+    quality_tilt: int,
+) -> bytes:
+    """
+    3번 탭의 리밸런싱 시뮬레이션 결과(reb_df)를 받아
+    포트폴리오 통합 배분 및 주문 실행표 PDF 바이트를 반환합니다.
+    """
+    font_name = _ensure_korean_font()
+    buffer = io.BytesIO()
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=16 * mm,
+        bottomMargin=16 * mm,
+        title="Portfolio Rebalancing & Risk Report",
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "PortTitle",
+        parent=styles["Heading1"],
+        fontName=font_name,
+        fontSize=17,
+        leading=22,
+        textColor=colors.HexColor("#0F172A"),
+        spaceAfter=4,
+    )
+    sub_style = ParagraphStyle(
+        "PortSub",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=9.5,
+        leading=14,
+        textColor=colors.HexColor("#475569"),
+        spaceAfter=10,
+    )
+    h2_style = ParagraphStyle(
+        "PortH2",
+        parent=styles["Heading2"],
+        fontName=font_name,
+        fontSize=12,
+        leading=16,
+        textColor=colors.HexColor("#1E3A8A"),
+        spaceBefore=10,
+        spaceAfter=6,
+    )
+
+    story = []
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    # 1. 헤더
+    story.append(Paragraph("PORTFOLIO ALLOCATION & REBALANCING REPORT", sub_style))
+    story.append(Paragraph("AI 퀀트 · 펀더멘털 포트폴리오 리밸런싱 실행서", title_style))
+    story.append(
+        Paragraph(
+            f"생성 시각: {now_str} &nbsp;|&nbsp; 코어(ETF) 목표: {etf_ratio}% &nbsp;|&nbsp; 개별주 지속ROE 성향: {quality_tilt}/100",
+            sub_style,
+        )
+    )
+    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#1E3A8A"), spaceAfter=10))
+
+    # 2. 자산 요약 KPI 카드
+    expected_profit = total_portfolio_value * weighted_upside / 100.0
+    kpi_data = [
+        ["기존 주식 평가액", "추가 투입 현금", "총 운용자산", "기대 수익률", "목표가 도달 시 예상수익"],
+        [
+            f"${total_stock_value:,.2f}",
+            f"${extra_cash:,.2f}",
+            f"${total_portfolio_value:,.2f}",
+            f"{weighted_upside:+.2f}%",
+            f"${expected_profit:+,.2f}",
+        ],
+    ]
+    kpi_table = Table(kpi_data, colWidths=[35 * mm, 34 * mm, 36 * mm, 33 * mm, 40 * mm])
+    kpi_table.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#F8FAFC")),
+            ("FONTNAME", (0, 0), (-1, -1), font_name),
+            ("FONTSIZE", (0, 0), (-1, 0), 8.5),
+            ("FONTSIZE", (0, 1), (-1, 1), 10.5),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ])
+    )
+    story.append(kpi_table)
+    story.append(Spacer(1, 10))
+
+    # 3. 종목별 리밸런싱 주문 실행표
+    story.append(Paragraph("1. 종목별 목표 비중 및 매수/매도 주문표", h2_style))
+    sorted_df = reb_df.sort_values(by="AI목표비중(%)", ascending=False)
+
+    table_rows = [["티커", "현재가", "현재비중", "AI목표비중", "조정금액($)", "주문수량", "지속ROE", "AI점수"]]
+    for _, r in sorted_df.iterrows():
+        adj_amt = float(r.get("조정금액($)", 0.0))
+        adj_qty = float(r.get("주문수량(주)", 0.0))
+        qty_str = f"+{adj_qty:.1f}주 (매수)" if adj_qty > 0.05 else (f"{adj_qty:.1f}주 (매도)" if adj_qty < -0.05 else "유지")
+        roe_val = r.get("추정지속ROE(%)")
+        roe_str = f"{float(roe_val):.1f}%" if (roe_val is not None and pd.notna(roe_val) and float(roe_val) > 0) else "-"
+
+        table_rows.append([
+            str(r.get("티커", "")),
+            f"${float(r.get('현재가($)', 0)):,.2f}",
+            f"{float(r.get('현재비중(%)', 0)):.1f}%",
+            f"{float(r.get('AI목표비중(%)', 0)):.1f}%",
+            f"${adj_amt:+,.2f}",
+            qty_str,
+            roe_str,
+            f"{int(r.get('score', 0))}",
+        ])
+
+    order_table = Table(
+        table_rows,
+        colWidths=[18 * mm, 21 * mm, 20 * mm, 22 * mm, 27 * mm, 32 * mm, 20 * mm, 18 * mm],
+    )
+    order_table.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, -1), font_name),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.3),
+            ("ALIGN", (0, 0), (0, -1), "CENTER"),
+            ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ])
+    )
+    story.append(order_table)
+
+    # 4. 하단 안내
+    story.append(Spacer(1, 14))
+    story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#CBD5E1"), spaceAfter=6))
+    disclaimer = ParagraphStyle(
+        "PortDisclaimer",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=7.5,
+        leading=11,
+        textColor=colors.HexColor("#64748B"),
+    )
+    story.append(
+        Paragraph(
+            "본 리밸런싱 주문표는 AI 스코어, 안전마진, 지속 가능 ROE 및 차트 상관관계 학습 모델을 기반으로 자동 산출되었습니다.",
+            disclaimer,
+        )
+    )
+
+    doc.build(story)
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    return pdf_bytes

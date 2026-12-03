@@ -1,3 +1,5 @@
+from notifier import notify_from_dataframe, send_telegram_pdf
+from pdf_reporter import generate_investment_memo_pdf, generate_portfolio_report_pdf
 from pdf_reporter import generate_investment_memo_pdf
 from optimizer import load_learned_weights, run_self_learning_optimization
 import os
@@ -582,7 +584,43 @@ with tab3:
                 use_container_width=True,
                 hide_index=True
             )
+            # 📄 포트폴리오 통합 PDF 다운로드 & 📲 텔레그램 PDF 즉시 전송
+            port_pdf_bytes = generate_portfolio_report_pdf(
+             reb_df=reb_df,
+             total_stock_value=float(total_stock_value),
+             total_portfolio_value=float(total_portfolio_value),
+             extra_cash=float(extra_cash),
+             weighted_upside=float(weighted_upside),
+             etf_ratio=int(etf_target_ratio),
+             quality_tilt=int(quality_tilt),
+            )
+            pdf_c1, pdf_c2 = st.columns(2)
+            pdf_c1.download_button(
+             label="📄 포트폴리오 리밸런싱 주문서 PDF 다운로드",
+             data=port_pdf_bytes,
+             file_name="AI_Portfolio_Rebalancing_Report.pdf",
+             mime="application/pdf",
+             use_container_width=True,
+            )
 
+            if pdf_c2.button("📲 내 텔레그램으로 이 PDF 리포트 바로 보내기", use_container_width=True):
+                with st.spinner("텔레그램으로 포트폴리오 PDF 전송 중..."):
+                    raw_token = os.getenv("TELEGRAM_BOT_TOKEN") or st.secrets.get("TELEGRAM_BOT_TOKEN", "")
+                    raw_cid = os.getenv("TELEGRAM_CHAT_ID") or st.secrets.get("TELEGRAM_CHAT_ID", "")
+                    tg_token = str(raw_token).strip().strip('"').strip("'")
+                    tg_chat_id = str(raw_cid).strip().strip('"').strip("'")
+
+                ok_pdf, msg_pdf = send_telegram_pdf(
+                     pdf_bytes=port_pdf_bytes,
+                     filename="AI_Portfolio_Rebalancing_Report.pdf",
+                     caption=f"📊 AI 포트폴리오 리밸런싱 실행서 (총 운용자산: ${total_portfolio_value:,.0f} | 기대수익률: {weighted_upside:+.2f}%)",
+                     bot_token=tg_token,
+                     chat_id=tg_chat_id,
+                 )
+                if ok_pdf:
+                    st.success("✅ 스마트폰 텔레그램으로 PDF 리포트가 발송되었습니다!")
+                else:
+                    st.error(f"❌ 발송 실패: {msg_pdf}")
             st.markdown("---")
             st.subheader("📈 포트폴리오 백테스팅 & 리스크 진단 (vs S&P 500)")
             st.caption("AI 추천 목표 비중으로 과거 1년/3년간 운용했을 때의 누적 수익률 곡선, 최대낙폭(MDD), 샤프 지수 및 섹터 편중도를 진단합니다.")
